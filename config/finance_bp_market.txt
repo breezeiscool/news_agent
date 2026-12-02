@@ -7,6 +7,7 @@ market_space：最多3条可证伪的市场判断，分别给出 observation(新
 level_summaries：每个有实质事件的层级给一段中文总结及event_ids，解释层级变化；不要重复堆公司新闻。
 must_read：最多5个事件id，以信息增量与经营/市场影响排序；可以少于5个。低分的监控公司事件仍在网页，不必挤进邮件。
 所有结论与每条市场判断必须引用输入真实 event_id；无依据返回空段/空数组。certainty 只可取 单一报道/多篇报道待核独立性/原始披露；不用“确定受益”。
+没有历史基期数据时，不得声称某指标加速/见顶/反转；明确缺少对照期。读者未提供本公司的产品、地区、客户份额与交付约束，不能替读者编造本公司可获得收入；只解释市场变量与需要补充的数据。
 schema：{"company_conclusion":{"text":"...","event_ids":["e-..."]},"industry_conclusion":{"text":"...","event_ids":["e-..."]},"market_space":[{"observation":"...","mechanism":"...","boundary":"...","next_check":"...","event_ids":["e-..."]}],"level_summaries":{"AI 芯片及硬件":{"text":"...","event_ids":["e-..."]}},"must_read":["e-..."]}
 [user]
 报告窗口与证据范围：{window}
