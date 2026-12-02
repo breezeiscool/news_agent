@@ -1748,7 +1748,9 @@ class NewsAnalyzer:
             print(f"最新报告已更新: output/html/latest/{self.report_mode}.html")
 
         strict_preview = os.environ.get("SCHEDULE_PRESET") == "preview_24h"
-        if strict_preview and (not ai_result or not ai_result.success):
+        bp_digest = getattr(ai_result, "finance_digest", None)
+        if strict_preview and (not ai_result or not ai_result.success or
+                               (bp_digest and (not bp_digest["ai_available"] or bp_digest.get("synthesis_error")))):
             print("[预览] AI 研判未生成，停止邮件发送并将本次运行标记为失败")
             raise SystemExit(1)
 

@@ -12,7 +12,10 @@ def _e(value):
 
 
 def _url(value):
-    return _e(value) if urlsplit(str(value or "")).scheme in ("http", "https") else ""
+    try:
+        return _e(value) if urlsplit(str(value or "")).scheme in ("http", "https") else ""
+    except ValueError:
+        return ""
 
 
 def _refs(ids, label="依据"):

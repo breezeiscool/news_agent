@@ -59,6 +59,7 @@ def collect_articles(stats, rss_stats, registry, window, industry_limit=120):
     by_url, by_title, records = {}, {}, []
     excluded_time = 0
     names = {entry["name"]: entry.get("aliases", []) for entry in registry.get("companies", [])}
+    bare_names = {_norm_title(alias) for name, aliases in names.items() for alias in [name] + aliases}
     for kind, groups in (("hot", stats or []), ("rss", rss_stats or [])):
         for group in groups:
             is_company = _company(group.get("category"))
@@ -83,7 +84,11 @@ def collect_articles(stats, rss_stats, registry, window, industry_limit=120):
                 sources = []
                 for source in evidence:
                     url = str(source.get("url") or "")
-                    if urlsplit(url).scheme not in ("http", "https"):
+                    try:
+                        valid_url = urlsplit(url).scheme in ("http", "https")
+                    except ValueError:
+                        valid_url = False
+                    if not valid_url:
                         continue
                     sources.append({"title": source.get("title") or title, "url": url,
                                     "name": (article.get("author") if str(article.get("source_id", "")).startswith("company-discovery-") else "")
@@ -102,12 +107,15 @@ def collect_articles(stats, rss_stats, registry, window, industry_limit=120):
                     kept["sources"] += [s for s in sources if s["url"] not in {x["url"] for x in kept["sources"]}]
                     if len(str(article.get("summary") or "")) > len(kept["summary"]):
                         kept["summary"] = str(article.get("summary") or "")[:1500]
+                        if _norm_title(kept["summary"]) not in ("", title_key):
+                            kept["name_only"] = False
                     continue
                 record = {"id": len(records) + 1, "title": title,
                           "summary": str(article.get("summary") or "")[:1500],
                           "companies": companies, "company_watch": bool(companies),
                           "group": group.get("word", ""), "levels": [level] if level else [],
                           "url": sources[0]["url"] if sources else "", "sources": sources,
+                          "name_only": title_key in bare_names and _norm_title(str(article.get("summary") or "")) in ("", title_key),
                           "time_verified": bool(stamp), "time": stamp.isoformat() if stamp else ""}
                 records.append(record)
                 by_title[title_key] = record
@@ -170,7 +178,7 @@ def _extract(client, items, config, cache_dir):
                 "company_names": i["companies"], "levels": i["levels"], "time": i["time"],
                 "sources": i["sources"], "article_text": i.get("article_text", ""),
                 "evidence_scope": "正文节选" if i.get("article_text") else ("RSS摘要" if i["summary"] else "仅标题")} for i in items]
-    fingerprint = sha256(("bp-v1" + str(getattr(client, "model", "")) + system + template +
+    fingerprint = sha256(("bp-v2" + str(getattr(client, "model", "")) + system + template +
                           json.dumps(payload, ensure_ascii=False, sort_keys=True)).encode()).hexdigest()
     path = cache_dir / f"{fingerprint}.json"
     try:
@@ -209,6 +217,9 @@ def _extract(client, items, config, cache_dir):
             if companies and not event["companies"] and event["materiality"] != "noise":
                 event["companies"] = sorted(companies)
                 event["materiality"] = "pending"
+            if all(m.get("name_only") and not m.get("article_text") for m in members):
+                event["materiality"] = "noise"
+                event["facts"] = "只有公司名称，没有可核实的资讯事实，已排除。"
             if any(not m["time_verified"] for m in members) or not any(m["sources"] for m in members):
                 event["materiality"] = "pending"
             events.append(event)
@@ -326,7 +337,7 @@ def build_finance_digest(stats, rss_stats, ai_config, config, registry, feeds, n
     selected = [e for e in substantive if e["companies"] or e["score"] is None
                 or e["score"] >= int(config.get("industry_min_score", 60))]
     summary = _validate_synthesis({}, [], 5)
-    synthesis_error = ""
+    synthesis_error = "" if client.api_key else "本期未配置 AI 接口，材料保留待核，不生成市场判断。"
     if client.api_key and selected:
         system, template = load_prompt_template(config.get("synthesis_prompt", "finance_bp_market.txt"))
         payload = [{k: e[k] for k in ("event_id", "subject", "companies", "level", "event_type", "facts", "impact", "watch_next", "certainty")}

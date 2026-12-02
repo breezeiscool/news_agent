@@ -83,6 +83,12 @@ class FinanceBPTests(unittest.TestCase):
         self.assertEqual(digest["events"][0]["candidate_companies"], ["工商银行"])
         self.assertEqual(len(digest["events"][0]["sources"]), 1)
 
+    def test_name_only_is_not_a_substantive_event_even_if_model_accepts_it(self):
+        digest = self.run_digest(rss=[stat("工商银行", "公司监控", [article("工商银行", 1, summary="")])])
+        self.assertEqual(digest["counts"]["noise"], 1)
+        self.assertEqual(digest["counts"]["events"], 0)
+        self.assertEqual(digest["summary"]["must_read"], [])
+
     def test_strict_window_and_evening_does_not_consume_morning(self):
         stats = [stat("大模型厂商", "行业动态", [article("OpenAI公布产品变化", 1, published_at="2026-12-02T07:59:00+08:00"),
                  article("OpenAI公布第二个产品变化", 2, published_at="2026-12-02T09:00:00+08:00")])]
