@@ -67,6 +67,8 @@ class RSSParser:
 
         if feed.bozo and not feed.entries:
             raise ValueError(f"RSS 解析失败 ({feed_url}): {feed.bozo_exception}")
+        if not feed.entries and not feed.get("version"):
+            raise ValueError(f"非有效 RSS/Atom 数据 ({feed_url})")
 
         items = []
         for entry in feed.entries:

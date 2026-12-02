@@ -1571,7 +1571,7 @@ class NewsAnalyzer:
         """
         # 调度系统
         scheduler = self.ctx.create_scheduler()
-        schedule = scheduler.resolve()
+        schedule = getattr(self, "_resolved_schedule", None) or scheduler.resolve()
 
         # 使用 schedule 决定的 report_mode 覆盖全局配置
         effective_mode = schedule.report_mode
@@ -1771,7 +1771,7 @@ class NewsAnalyzer:
                 current_results=results,
                 schedule=schedule,
             )
-            if strict_preview and not delivered:
+            if strict_preview and self.ctx.config.get("ENABLE_NOTIFICATION") and not delivered:
                 print("[预览] 邮件未发送成功，将本次运行标记为失败")
                 raise SystemExit(1)
 
@@ -1790,6 +1790,16 @@ class NewsAnalyzer:
         try:
             if not self._initialize_and_check_config():
                 return
+
+            # Resolve before RSS reads: its audience and lookback must use the
+            # same edition as the hotlist and AI, even if collection takes minutes.
+            schedule = self.ctx.create_scheduler().resolve()
+            self._resolved_schedule = schedule
+            if not schedule.collect:
+                return
+            self.report_mode = schedule.report_mode
+            self.frequency_file = schedule.frequency_file
+            self.lookback_days = getattr(schedule, "lookback_days", 0)
 
             mode_strategy = self._get_mode_strategy()
 

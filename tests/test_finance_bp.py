@@ -4,6 +4,8 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from unittest.mock import MagicMock
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import yaml
@@ -143,13 +145,36 @@ class FinanceBPTests(unittest.TestCase):
     def test_preopen_tracks_us_dst_and_no_extra_pushes(self):
         timeline = yaml.safe_load((ROOT / "config/timeline.yaml").read_text())
         for instant, expected in ((datetime(2026, 7, 28, 20, 30), True), (datetime(2026, 12, 2, 21, 30), True),
-                                  (datetime(2026, 12, 2, 20, 30), False), (datetime(2026, 12, 2, 12), False)):
+                                  (datetime(2026, 12, 2, 20, 30), False), (datetime(2026, 12, 2, 12), False),
+                                  (datetime(2026, 12, 25, 21, 30), False)):
             instant = instant.replace(tzinfo=ZoneInfo("Asia/Shanghai"))
             scheduler = Scheduler({"enabled": True, "preset": "twice_daily"}, timeline, None, lambda: instant)
             result = scheduler.resolve()
             self.assertEqual(result.push, expected)
             if expected:
                 self.assertEqual(result.period_key, "evening_industry")
+
+    def test_schedule_is_applied_before_rss_collection(self):
+        from trendradar.__main__ import NewsAnalyzer
+        app = NewsAnalyzer.__new__(NewsAnalyzer)
+        schedule = SimpleNamespace(collect=True, report_mode="daily", frequency_file="industry.txt", lookback_days=1)
+        app.ctx = MagicMock()
+        app.ctx.create_scheduler.return_value.resolve.return_value = schedule
+        app._initialize_and_check_config = lambda: True
+        app._crawl_data = lambda: ({}, {}, [])
+        def rss():
+            self.assertEqual(app.frequency_file, "industry.txt")
+            self.assertEqual(app.lookback_days, 1)
+            return [], [], [], set()
+        app._crawl_rss_data = rss
+        app._execute_mode_strategy = MagicMock()
+        app.run()
+        app._execute_mode_strategy.assert_called_once()
+
+    def test_html_disguised_as_rss_is_reported_as_failure(self):
+        from trendradar.crawler.rss.parser import RSSParser
+        with self.assertRaises(ValueError):
+            RSSParser().parse("<!doctype html><html><body>Unavailable</body></html>")
 
 
 if __name__ == "__main__":

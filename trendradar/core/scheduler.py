@@ -217,6 +217,17 @@ class Scheduler:
             if period is None:
                 continue
             if self._in_range(now_hhmm, period["start"], period["end"]):
+                if period.get("market_anchor") == "us_preopen":
+                    from pathlib import Path
+                    import yaml
+                    path = Path(__file__).resolve().parents[2] / "config/market_calendar.yaml"
+                    calendar = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
+                    day = self.get_time().date()
+                    if day.isoformat() in calendar.get("closed_dates", []):
+                        print("[调度] 美股休市日，跳过行业晚报；晨报不受影响")
+                        continue
+                    if day.year not in calendar.get("covered_years", []):
+                        print("[调度] 美股节假日日历超出已核验年份，请更新 config/market_calendar.yaml")
                 candidates.append((idx, key))
 
         if not candidates:
