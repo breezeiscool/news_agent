@@ -87,6 +87,9 @@ class NewsAnalyzer:
         self._rss_total_count = 0
         self._rss_matched_count = 0
         self._hotlist_total_count = 0
+        self._rss_failed_ids = []
+        self._rss_checked_ids = []
+        self._bp_raw_rss = []
 
         # 初始化存储管理器（使用 AppContext）
         self._init_storage_manager()
@@ -336,6 +339,30 @@ class NewsAnalyzer:
         print("[AI] 正在进行 AI 分析...")
         try:
             ai_config = self.ctx.config.get("AI", {})
+            if self.ctx.config.get("FINANCE_BP", {}).get("enabled"):
+                from trendradar.ai.finance_bp import build_finance_digest
+                from trendradar.core.company_sources import registry_for_groups
+                groups, _, _ = self.ctx.load_frequency_words(self.frequency_file)
+                registry = registry_for_groups(self.ctx.config.get("COMPANY_REGISTRY", {}), groups)
+                evening = getattr(schedule, "period_key", "") == "evening_industry"
+                digest = build_finance_digest(
+                    stats, rss_items, ai_config, self.ctx.config["FINANCE_BP"], registry,
+                    self.ctx.config.get("RSS", {}).get("FEEDS", []), self.ctx.get_time(), evening=evening,
+                    health={"failed_feed_ids": self._rss_failed_ids,
+                            "checked_feed_ids": self._rss_checked_ids,
+                            "rss_sources": self._rss_source_total,
+                            "rss_failed": self._rss_source_failed},
+                )
+                summary = digest["summary"]
+                result = AIAnalysisResult(
+                    success=True, finance_digest=digest, ai_mode=mode,
+                    core_trends=(summary.get("industry_conclusion") or {}).get("text", ""),
+                    sentiment_controversy=(summary.get("company_conclusion") or {}).get("text", ""),
+                )
+                print(f"[财务BP] {digest['counts']['events']} 个实质事件；{digest['counts']['pending']} 条待核；公司事件不按分数删除")
+                if schedule.once_analyze and schedule.period_key and digest["counts"]["pending"] == 0 and not digest["synthesis_error"]:
+                    self.ctx.create_scheduler().record_execution(schedule.period_key, "analyze", self.ctx.format_date())
+                return result
             debug_mode = self.ctx.config.get("DEBUG", False)
             analyzer = AIAnalyzer(ai_config, analysis_config, self.ctx.get_time, debug=debug_mode)
 
@@ -685,8 +712,16 @@ class NewsAnalyzer:
     ) -> Tuple[List[Dict], Optional[str], Optional[AIAnalysisResult], Optional[List[Dict]], Optional[Dict], Optional[List[Dict]]]:
         """统一的分析流水线：数据处理 → 统计计算（关键词/AI筛选）→ AI分析 → HTML生成"""
 
+        bp_enabled = self.ctx.config.get("FINANCE_BP", {}).get("enabled", False)
+        if bp_enabled:
+            # Coverage comes before display budgets. The BP ledger applies its own industry budget.
+            word_groups = [dict(group, max_count=0) for group in word_groups]
+            from trendradar.core.company_sources import discovery_stats
+            rss_items = list(rss_items or []) + discovery_stats(
+                self._bp_raw_rss, self.ctx.rss_feeds, word_groups)
+
         # 根据筛选策略选择数据处理方式
-        if self.filter_method == "ai":
+        if self.filter_method == "ai" and not bp_enabled:
             # === AI 筛选策略 ===
             print("[筛选] 使用 AI 智能筛选策略")
             ai_filter_result = self.ctx.run_ai_filter(interests_file=self.interests_file)
@@ -734,7 +769,7 @@ class NewsAnalyzer:
         # AI 分析（如果启用，用于 HTML 报告）
         ai_result = None
         ai_config = self.ctx.config.get("AI_ANALYSIS", {})
-        if ai_config.get("ENABLED", False) and stats:
+        if ai_config.get("ENABLED", False) and (stats or rss_items or bp_enabled):
             # 获取模式策略来确定报告类型
             mode_strategy = self._get_mode_strategy()
             report_type = mode_strategy["report_type"]
@@ -749,7 +784,7 @@ class NewsAnalyzer:
         # 热榜翻译在推送时由 dispatch_all 处理 report_data
         trans_config = self.ctx.config.get("AI_TRANSLATION", {})
         translate_report_func = None  # 供 HTML 翻译热榜 report_data（在过滤之后翻译）
-        if trans_config.get("ENABLED", False):
+        if trans_config.get("ENABLED", False) and not bp_enabled:
             dispatcher = self.ctx.create_notification_dispatcher()
             display_regions = self.ctx.config.get("DISPLAY", {}).get("REGIONS", {})
             _, rss_items, rss_new_items, standalone_data = \
@@ -771,11 +806,12 @@ class NewsAnalyzer:
                 return translated_rd
 
         # 英文 RSS 摘要翻译为中文（标题保持原文；HTML 与推送共用同一份数据）
-        rss_items = self._translate_rss_summaries(rss_items)
+        if not bp_enabled:
+            rss_items = self._translate_rss_summaries(rss_items)
 
         curated_events = None
         curation_config = self.ctx.config.get("AI_CURATION", {})
-        if curation_config.get("ENABLED") and getattr(schedule, "analyze", True) and (stats or rss_items):
+        if not bp_enabled and curation_config.get("ENABLED") and getattr(schedule, "analyze", True) and (stats or rss_items):
             from trendradar.ai.curation import curate_events
 
             try:
@@ -794,7 +830,8 @@ class NewsAnalyzer:
 
         # HTML生成（如果启用）— 使用翻译后的数据
         html_file = None
-        if self.ctx.config["STORAGE"]["FORMATS"]["HTML"]:
+        # Silent collections update databases only; they must not overwrite the last edited briefing.
+        if self.ctx.config["STORAGE"]["FORMATS"]["HTML"] and (not bp_enabled or ai_result is not None):
             display_regions = self.ctx.config.get("DISPLAY", {}).get("REGIONS", {})
             html_standalone = standalone_data if display_regions.get("STANDALONE", False) else None
             html_ai = ai_result if display_regions.get("AI_ANALYSIS", True) else None
@@ -813,6 +850,7 @@ class NewsAnalyzer:
                 frequency_file=self.frequency_file,
                 report_metadata={
                     "curated_events": curated_events,
+                    "finance_digest": getattr(ai_result, "finance_digest", None),
                     "hotlist_total": total_titles,
                     "platform_total": len(self.ctx.platform_ids),
                     "rss_matched_count": self._rss_matched_count,
@@ -848,7 +886,7 @@ class NewsAnalyzer:
         # 检查是否有有效内容（热榜或RSS）
         has_news_content = self._has_valid_content(stats, new_titles)
         has_rss_content = bool(rss_items and len(rss_items) > 0)
-        has_any_content = has_news_content or has_rss_content
+        has_any_content = has_news_content or has_rss_content or bool(getattr(ai_result, "finance_digest", None))
 
         # 计算热榜匹配条数
         news_count = sum(len(stat.get("titles", [])) for stat in stats) if stats else 0
@@ -1106,6 +1144,8 @@ class NewsAnalyzer:
 
             self._rss_source_total = len(feeds)
             self._rss_source_failed = len(rss_data.failed_ids)
+            self._rss_failed_ids = list(rss_data.failed_ids)
+            self._rss_checked_ids = list(rss_data.id_to_name)
 
             # 保存到存储后端
             if self.storage_manager.save_rss_data(rss_data):
@@ -1123,6 +1163,8 @@ class NewsAnalyzer:
             return None, None, None, set()
         except Exception as e:
             print(f"[RSS] 抓取失败: {e}")
+            self._rss_failed_ids = [f["id"] for f in rss_feeds if f.get("enabled", True)]
+            self._rss_source_failed = len(self._rss_failed_ids)
             return None, None, None, set()
 
     def _process_rss_data_by_mode(self, rss_data) -> Tuple[Optional[List[Dict]], Optional[List[Dict]], Optional[List[Dict]], set]:
@@ -1154,6 +1196,9 @@ class NewsAnalyzer:
             word_groups, filter_words, global_filters = self.ctx.load_frequency_words(self.frequency_file)
         except FileNotFoundError:
             word_groups, filter_words, global_filters = [], [], []
+
+        if self.ctx.config.get("FINANCE_BP", {}).get("enabled"):
+            word_groups = [dict(group, max_count=0) for group in word_groups]
 
         timezone = self.ctx.timezone
         max_news_per_keyword = self.ctx.config.get("MAX_NEWS_PER_KEYWORD", 0)
@@ -1206,6 +1251,7 @@ class NewsAnalyzer:
                 raw_rss_items = self._convert_rss_items_to_list(all_data.items, all_data.id_to_name)
 
         # 如果 RSS 展示未启用，跳过关键词分析，只返回原始条目用于独立展示区
+        self._bp_raw_rss = raw_rss_items or []
         if not rss_display_enabled:
             return None, None, raw_rss_items, rss_new_urls
 

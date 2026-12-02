@@ -202,14 +202,20 @@ def _load_rss_config(config_data: Dict) -> Dict:
         print(f"[警告] RSS freshness_filter.max_age_days 格式错误 ({raw_max_age})，使用默认值 3")
         max_age_days = 3
 
-    # RSS 配置直接从 config.yaml 读取，不再支持环境变量
+    from .company_sources import load_bp_config, company_feeds
+    bp_config, registry = load_bp_config()
+    feeds = list(rss.get("feeds", []))
+    if bp_config.get("enabled"):
+        known = {feed["id"] for feed in feeds}
+        feeds.extend(feed for feed in company_feeds(bp_config, registry) if feed["id"] not in known)
+    # RSS 配置直接从配置文件读取。
     return {
         "ENABLED": rss.get("enabled", False),
         "REQUEST_INTERVAL": advanced_rss.get("request_interval", 2000),
         "TIMEOUT": advanced_rss.get("timeout", 15),
         "USE_PROXY": advanced_rss.get("use_proxy", False),
         "PROXY_URL": rss_proxy_url,
-        "FEEDS": rss.get("feeds", []),
+        "FEEDS": feeds,
         "FRESHNESS_FILTER": {
             "ENABLED": freshness_filter.get("enabled", True),  # 默认启用
             "MAX_AGE_DAYS": max_age_days,
@@ -594,6 +600,10 @@ def load_config(config_path: Optional[str] = None) -> Dict[str, Any]:
 
     # AI 分析配置
     config["AI_ANALYSIS"] = _load_ai_analysis_config(config_data)
+    from .company_sources import load_bp_config
+    bp_config, registry = load_bp_config()
+    config["FINANCE_BP"] = bp_config
+    config["COMPANY_REGISTRY"] = registry
     curation = config_data.get("ai_curation", {})
     config["AI_CURATION"] = {
         "ENABLED": curation.get("enabled", False),

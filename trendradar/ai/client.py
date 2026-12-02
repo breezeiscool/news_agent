@@ -7,6 +7,7 @@ AI 客户端模块
 """
 
 import os
+import json
 from typing import Any, Dict, List
 
 # litellm 体积巨大且仅 AI 调用需要，改为在调用时按需导入（见 _lazy_completion）
@@ -121,6 +122,27 @@ class AIClient:
                 f"completion_tokens={completion_tokens}"
             )
         return content or ""
+
+    def chat_json(self, messages: List[Dict[str, str]], **kwargs) -> Dict:
+        """Structured calls: one bounded retry for blank/invalid/truncated JSON.
+
+        Evidence/schema validation belongs to the caller; never repair missing
+        evidence by asking the model to invent replacement records.
+        """
+        for attempt in range(2):
+            try:
+                text = self.chat(messages, response_format={"type": "json_object"}, **kwargs)
+                cleaned = text.strip()
+                if cleaned.startswith("```"):
+                    cleaned = cleaned.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+                value = json.loads(cleaned)
+                if not isinstance(value, dict):
+                    raise ValueError("JSON response must be an object")
+                return value
+            except (ValueError, TypeError):
+                if attempt:
+                    raise ValueError("AI returned blank or invalid JSON twice") from None
+        raise ValueError("AI JSON call failed")
 
     def validate_config(self) -> tuple[bool, str]:
         """

@@ -185,6 +185,21 @@ rss:
       url: "https://developer.nvidia.com/blog/feed/"
       tier: "T1"
       max_items: 40
+    - id: "amd-investor-news"
+      name: "AMD · 财报与公司公告"
+      url: "https://ir.amd.com/news-events/press-releases/rss"
+      tier: "T1"
+      max_items: 40
+    - id: "intel-investor-news"
+      name: "Intel · 财报与公司公告"
+      url: "https://www.intc.com/news-events/press-releases/rss"
+      tier: "T1"
+      max_items: 40
+    - id: "azure-business"
+      name: "Microsoft Azure · 云业务"
+      url: "https://azure.microsoft.com/en-us/blog/feed/"
+      tier: "T1"
+      max_items: 40
     - id: "aws-machine-learning"
       name: "AWS Machine Learning"
       url: "https://aws.amazon.com/blogs/machine-learning/feed/"

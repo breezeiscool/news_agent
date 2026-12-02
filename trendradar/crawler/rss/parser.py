@@ -253,7 +253,7 @@ class RSSParser:
             url=url,
             published_at=published_at,
             summary=summary,
-            author=author,
+            author=author or (entry.get("source") or {}).get("title", ""),
             guid=guid,
         )
 

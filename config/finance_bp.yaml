@@ -1,0 +1,15 @@
+# 财务 BP 日报：来源、推理标准与阅读预算独立管理。
+enabled: true
+batch_size: 12
+industry_candidate_limit: 120
+industry_min_score: 60
+must_read_limit: 5
+cache_days: 14
+full_text_budget: 12
+full_text_timeout: 8
+company_discovery: true
+company_feed_max_items: 40
+company_registry: config/company_watch.yaml
+extraction_prompt: finance_bp_events.txt
+synthesis_prompt: finance_bp_market.txt
+

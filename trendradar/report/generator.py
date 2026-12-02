@@ -216,6 +216,7 @@ def generate_html_report(
         mode,
         rank_threshold,
     )
+    report_data["snapshot_relative_path"] = f"output/html/{date_folder}/{snapshot_filename}"
 
     # 翻译热榜 report_data（stats/new_titles）——在 prepare_report_data 过滤之后翻译，
     # 不影响新增热点区的 title 匹配过滤，使 HTML 网页版热榜也展示译文
@@ -225,7 +226,7 @@ def generate_html_report(
     if report_metadata:
         _METADATA_KEYS = {
             "hotlist_total", "platform_total", "rss_matched_count",
-            "rss_total_count", "rss_source_total", "rss_source_failed", "curated_events",
+            "rss_total_count", "rss_source_total", "rss_source_failed", "curated_events", "finance_digest",
         }
         for key in _METADATA_KEYS:
             if key in report_metadata:
@@ -296,6 +297,10 @@ def generate_html_report(
     latest_file = latest_dir / f"{mode}.html"
     with open(latest_file, "w", encoding="utf-8") as f:
         f.write(html_content)
+    if report_data.get("finance_digest"):
+        edition = report_data["finance_digest"]["window"]["edition"]
+        if edition in ("morning", "evening"):
+            (latest_dir / f"{edition}.html").write_text(html_content, encoding="utf-8")
 
     # 3. 复制到 index.html（入口）
     # output/index.html（供 Docker Volume 挂载访问）

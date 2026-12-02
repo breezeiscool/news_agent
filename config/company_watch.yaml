@@ -1,0 +1,76 @@
+# query 用于新闻检索 RSS；这是发现渠道，不等于已覆盖公司公告/监管/招标全量。
+# 一手渠道接入前不能把“未检出”称作“公司无动态”。可在 feeds 添加已验证的 RSS。
+companies:
+  - name: 工商银行
+    aliases: [工商银行, 中国工商银行, ICBC, Industrial and Commercial Bank of China]
+    query: '"工商银行" OR "ICBC"'
+  - name: 中国银行
+    aliases: [中国银行, Bank of China]
+    query: '"中国银行" OR "Bank of China"'
+  - name: 建设银行
+    aliases: [建设银行, 中国建设银行, China Construction Bank]
+    query: '"建设银行" OR "China Construction Bank"'
+  - name: 农业银行
+    aliases: [农业银行, 中国农业银行, Agricultural Bank of China]
+    query: '"农业银行" OR "Agricultural Bank of China"'
+  - name: 邮储银行
+    aliases: [邮储银行, 邮政储蓄银行, Postal Savings Bank of China, PSBC]
+    query: '"邮储银行" OR "Postal Savings Bank of China"'
+  - name: 招商银行
+    aliases: [招商银行, China Merchants Bank]
+    query: '"招商银行" OR "China Merchants Bank"'
+  - name: 交通银行
+    aliases: [交通银行, Bank of Communications]
+    query: '"交通银行" OR "Bank of Communications"'
+  - name: 中信集团
+    aliases: [中信集团, 中信股份, 中信泰富, 中信银行, 中信证券, 中信建投, 中信信托, CITIC]
+    query: '"中信集团" OR "中信银行" OR "中信泰富" OR "中信证券" OR "CITIC"'
+  - name: 税务总局
+    aliases: [税务总局, 国家税务总局, State Taxation Administration]
+    query: '"国家税务总局" OR "State Taxation Administration"'
+  - name: 国家电网
+    aliases: [国家电网, State Grid]
+    query: '"国家电网" OR "State Grid"'
+  - name: 南方电网
+    aliases: [南方电网, China Southern Power Grid]
+    query: '"南方电网" OR "China Southern Power Grid"'
+  - name: 国铁集团
+    aliases: [国铁集团, 中国国家铁路, China State Railway]
+    query: '"国铁集团" OR "China State Railway"'
+  - name: 中国石油
+    aliases: [中国石油, 中石油, PetroChina, CNPC]
+    query: '"中国石油" OR "PetroChina" OR "CNPC"'
+  - name: 美团
+    aliases: [美团, Meituan]
+    query: '"美团" OR "Meituan"'
+  - name: 腾讯
+    aliases: [腾讯, Tencent]
+    query: '"腾讯" OR "Tencent"'
+  - name: 字节跳动
+    aliases: [字节跳动, 抖音, ByteDance, TikTok, Douyin]
+    query: '"字节跳动" OR "ByteDance" OR "TikTok"'
+  - name: 沙特电力
+    aliases: [沙特电力, Saudi Electricity]
+    query: '"Saudi Electricity Company"'
+    language: en
+  - name: NEOM
+    aliases: [NEOM, 尼奥姆]
+    query: '"NEOM"'
+    language: en
+  - name: 墨西哥联邦电力
+    aliases: [墨西哥联邦电力, CFE, Comision Federal de Electricidad, Comisión Federal de Electricidad]
+    query: '"Comisión Federal de Electricidad" OR "CFE Mexico"'
+    language: en
+  - name: 星展银行
+    aliases: [星展银行, 星展集团, DBS]
+    query: '"DBS Bank" OR "星展银行"'
+    language: en
+  - name: 大众汽车
+    aliases: [大众汽车, Volkswagen]
+    query: '"Volkswagen"'
+    language: en
+  - name: 埃及国防部
+    aliases: [埃及国防部, Egypt Ministry of Defence, Egyptian Ministry of Defense, Egyptian MOD]
+    query: '"Egyptian Ministry of Defense" OR "Egypt Ministry of Defence"'
+    language: en
+feeds: []

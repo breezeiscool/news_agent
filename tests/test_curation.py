@@ -89,7 +89,7 @@ class CurationTests(unittest.TestCase):
     def test_aihot_sources_and_22_company_groups_still_configured(self):
         config = yaml.safe_load((ROOT / "config/config.yaml").read_text(encoding="utf-8"))
         feeds = config["rss"]["feeds"]
-        supplemental = {"anthropic-news", "nvidia-developer"}
+        supplemental = {"anthropic-news", "nvidia-developer", "amd-investor-news", "intel-investor-news", "azure-business"}
         ai_hot_feeds = [f for f in feeds if f.get("tier") in {"T1", "T2"} and f["id"] not in supplemental]
         self.assertEqual(len(ai_hot_feeds), 18)
         self.assertEqual(len({f["id"] for f in feeds}), len(feeds))

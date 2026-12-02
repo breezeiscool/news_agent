@@ -111,6 +111,7 @@ def count_word_frequency(
     is_first_crawl_func: Optional[Callable[[], bool]] = None,
     convert_time_func: Optional[Callable[[str], str]] = None,
     quiet: bool = False,
+    merge_similar: bool = True,
 ) -> Tuple[List[Dict], int]:
     """
     统计词频，支持必须词、频率词、过滤词、全局过滤词，并标记新增标题
@@ -368,6 +369,7 @@ def count_word_frequency(
                         "title": title,
                         "source_name": source_name,
                         "first_time": first_time,
+                        "observed_date": (title_info or {}).get(source_id, {}).get(title, {}).get("observed_date", ""),
                         "last_time": last_time,
                         "time_display": time_display,
                         "count": count_info,
@@ -479,17 +481,24 @@ def count_word_frequency(
         for title_data in sorted_titles:
             title_key = " ".join(str(title_data["title"]).lower().split())
             kept = seen_titles.get(title_key)
-            if kept is None:
+            if kept is None and merge_similar:
                 for candidate in merged_titles:
                     if titles_similar(candidate["title"], title_data["title"]):
                         kept = candidate
                         break
             if kept is not None:
+                kept.setdefault("evidence", []).append({
+                    "title": title_data["title"], "source_name": title_data.get("source_name", ""),
+                    "url": title_data.get("url") or title_data.get("mobileUrl", ""),
+                })
                 extra_source = title_data.get("source_name", "")
                 if extra_source and extra_source not in kept["source_name"]:
                     kept["source_name"] = f"{kept['source_name']} / {extra_source}"
                 continue
             title_data = dict(title_data)
+            title_data["evidence"] = [{"title": title_data["title"],
+                "source_name": title_data.get("source_name", ""),
+                "url": title_data.get("url") or title_data.get("mobileUrl", "")}]
             seen_titles[title_key] = title_data
             merged_titles.append(title_data)
         sorted_titles = merged_titles
@@ -717,6 +726,7 @@ def count_rss_frequency(
                     "is_new": is_new,
                     "summary": item.get("summary", ""),
                     "author": item.get("author", ""),
+                    "published_at": item.get("published_at", ""),
                     "matched_word": rss_matched_word,
                 }
                 word_stats[group_key]["titles"].append(title_data)

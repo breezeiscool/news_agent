@@ -15,6 +15,15 @@ name: Preview 24h Morning Report
 
 on:
   workflow_dispatch:
+    inputs:
+      send_email:
+        description: "发送简版邮件（默认只生成网页供调试）"
+        type: boolean
+        default: false
+      report_url:
+        description: "本次网页的已发布地址；仅发送邮件时需要"
+        type: string
+        required: false
 
 concurrency:
   group: preview-24h-${{ github.ref_name }}
@@ -26,7 +35,7 @@ permissions:
 jobs:
   preview:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -50,6 +59,8 @@ jobs:
         env:
           # 强制 24h 晨报行为：daily + lookback_days 1 + AI 全量 + 必推送
           SCHEDULE_PRESET: "preview_24h"
+          ENABLE_NOTIFICATION: ${{ inputs.send_email }}
+          EMAIL_REPORT_URL: ${{ inputs.report_url }}
 
           EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
           EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
@@ -68,13 +79,20 @@ jobs:
           S3_ENDPOINT_URL: ${{ secrets.S3_ENDPOINT_URL }}
           S3_REGION: ${{ secrets.S3_REGION }}
           GITHUB_ACTIONS: true
-        run: uv run python -m trendradar
+        run: |
+          if [ "${{ inputs.send_email }}" = "true" ] && [ -z "$EMAIL_REPORT_URL" ]; then
+            echo "请先填写本次报告实际发布的网页地址；预览不会更新正式站点。"
+            exit 1
+          fi
+          uv run python -m trendradar
 
       - name: 上传 HTML 报告（供下载预览）
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: html-report-preview-24h
-          path: output/html/
+          path: |
+            output/html/
+            output/briefings/
           retention-days: 3
           if-no-files-found: warn

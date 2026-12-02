@@ -64,6 +64,7 @@ def read_all_today_titles_from_storage(
                 }
 
                 title_info[source_id][title] = {
+                    "observed_date": news_data.date,
                     "first_time": first_time,
                     "last_time": last_time,
                     "count": count,
@@ -139,6 +140,7 @@ def merge_lookback_titles(
                 "mobileUrl": item.mobile_url or "",
             }
             title_info.setdefault(source_id, {})[title] = {
+                "observed_date": lookback_date,
                 "first_time": item.first_time or item.crawl_time,
                 "last_time": item.last_time or item.crawl_time,
                 "count": item.count,

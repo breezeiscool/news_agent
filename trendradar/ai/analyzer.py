@@ -30,6 +30,7 @@ class AIAnalysisResult:
     industry_level_summaries: Dict[str, str] = field(default_factory=dict)  # 产业层级总结 {"层级名": 2-3句}
     cfo_top_signals: List[Dict] = field(default_factory=list)           # CFO 商业信号 Top 5
     company_summaries: List[Dict] = field(default_factory=list)          # 有动态公司的逐公司摘要与证据
+    finance_digest: Optional[Dict] = None  # 方案 B：网页/邮件共享的事件与财务 BP 判断
 
     # 基础元数据
     raw_response: str = ""               # 原始响应

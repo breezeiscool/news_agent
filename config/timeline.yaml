@@ -205,7 +205,7 @@ presets:
   # ───────────────────────────────────────────────────────────
   twice_daily:
     name: "每天两推"
-    description: "早8点后24h汇总 + 晚19:33行业总结（美股开盘前）。周末只推早上。"
+    description: "北京时间08:00晨报；美东08:30行业晚报（自动适配夏令时）。周末只推晨报。"
 
     default:
       collect: true                # 全天持续采集
@@ -230,8 +230,9 @@ presets:
 
       evening_industry:
         name: "晚间·行业总结"
-        start: "19:00"
-        end: "20:25"               # 19:33 tick 送达（美股夏令时 21:30 开盘前）
+        start: "20:30"
+        end: "20:59"
+        market_anchor: "us_preopen" # 美东08:30：北京夏令时20:30 / 冬令时21:30
         analyze: true
         ai_mode: "daily"
         push: true

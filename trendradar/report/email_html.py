@@ -86,6 +86,10 @@ def render_email_html(
     report_url: str = "",
 ) -> str:
     """渲染 Outlook 安全的极简邮件：链接 + 两段 AI 分区总结"""
+    digest = report_data.get("finance_digest") or getattr(ai_analysis, "finance_digest", None)
+    if digest:
+        from trendradar.report.finance_bp import render_finance_email
+        return render_finance_email(digest, report_url)
     now = get_time_func() if get_time_func else datetime.now()
     mode_display = {"current": "当前榜单", "incremental": "增量监控"}.get(mode, "全天汇总")
 

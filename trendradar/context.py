@@ -276,11 +276,12 @@ class AppContext:
             mode=mode,
             global_filters=global_filters,
             weight_config=self.weight_config,
-            max_news_per_keyword=self.config.get("MAX_NEWS_PER_KEYWORD", 0),
+            max_news_per_keyword=0 if self.config.get("FINANCE_BP", {}).get("enabled") else self.config.get("MAX_NEWS_PER_KEYWORD", 0),
             sort_by_position_first=self.config.get("SORT_BY_POSITION_FIRST", False),
             is_first_crawl_func=self.is_first_crawl,
             convert_time_func=self.convert_time_display,
             quiet=quiet,
+            merge_similar=not self.config.get("FINANCE_BP", {}).get("enabled", False),
         )
 
     # === 报告生成 ===
@@ -401,7 +402,8 @@ class AppContext:
             repo = _os.environ.get("GITHUB_REPOSITORY", "")
             if repo and "/" in repo:
                 owner, name = repo.split("/", 1)
-                report_url = f"https://{owner}.github.io/{name}/"
+                from urllib.parse import urljoin
+                report_url = urljoin(f"https://{owner}.github.io/{name}/", report_data.get("snapshot_relative_path", ""))
 
         return render_email_html(
             report_data=report_data,

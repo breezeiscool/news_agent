@@ -641,6 +641,10 @@ def render_html_content(
     Returns:
         渲染后的 HTML 字符串
     """
+    digest = report_data.get("finance_digest") or getattr(ai_analysis, "finance_digest", None)
+    if digest:
+        from trendradar.report.finance_bp import render_finance_html
+        return render_finance_html(digest, report_data, get_time_func() if get_time_func else None)
     # 默认区域顺序
     default_region_order = ["hotlist", "rss", "new_items", "standalone", "ai_analysis"]
     if region_order is None:

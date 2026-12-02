@@ -11,7 +11,8 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional
 
-from datetime import datetime
+from datetime import datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 
 @dataclass
@@ -123,6 +124,14 @@ class Scheduler:
             )
 
         now = self.get_time()
+        # Anchor the evening edition to New York's clock, including DST changes.
+        # 08:30 ET is one hour before the regular 09:30 opening; weekdays only.
+        for period in self.timeline.get("periods", {}).values():
+            if period.get("market_anchor") == "us_preopen":
+                anchor = datetime.combine(now.date(), time(8, 30), ZoneInfo("America/New_York"))
+                local = anchor.astimezone(ZoneInfo("Asia/Shanghai"))
+                period["start"] = local.strftime("%H:%M")
+                period["end"] = (local + timedelta(minutes=29)).strftime("%H:%M")
         weekday = now.isoweekday()  # 1=周一 ... 7=周日
         now_hhmm = now.strftime("%H:%M")
 
