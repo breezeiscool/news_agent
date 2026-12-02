@@ -2,6 +2,7 @@
 enabled: true
 batch_size: 12
 industry_candidate_limit: 120
+synthesis_event_limit: 100 # 仅限制综述上下文；公司事件明细不受此限制
 industry_min_score: 60
 must_read_limit: 5
 cache_days: 14

@@ -249,7 +249,7 @@ def _validate_synthesis(raw, events, cap):
         return {**item, "event_ids": list(dict.fromkeys(ids))}
 
     output = {"company_conclusion": None, "industry_conclusion": None, "market_space": [],
-              "level_summaries": {}, "must_read": []}
+              "level_summaries": {}, "must_read": [], "company_briefs": {}}
     for key, scope in (("company_conclusion", lambda e: bool(e["companies"])),
                        ("industry_conclusion", lambda e: bool(e["level"]) or e["market_only"])):
         value = grounded(raw.get(key), scope)
@@ -261,6 +261,11 @@ def _validate_synthesis(raw, events, cap):
                          for k in ("observation", "mechanism", "boundary", "next_check")):
             output["market_space"].append(value)
     output["market_space"] = output["market_space"][:3]
+    for item in raw.get("company_briefs", []) if isinstance(raw.get("company_briefs"), list) else []:
+        name = item.get("company") if isinstance(item, dict) else None
+        value = grounded(item, lambda e: name in e["companies"] or name == e["subject"])
+        if value and isinstance(name, str) and isinstance(value.get("text"), str):
+            output["company_briefs"][name] = value
     levels = raw.get("level_summaries", {})
     for level, item in levels.items() if isinstance(levels, dict) else []:
         value = grounded(item, lambda e: e["level"] == level)
@@ -336,19 +341,32 @@ def build_finance_digest(stats, rss_stats, ai_config, config, registry, feeds, n
     # Industry scores never govern inclusion of a substantive monitored-company event.
     selected = [e for e in substantive if e["companies"] or e["score"] is None
                 or e["score"] >= int(config.get("industry_min_score", 60))]
+    queues = {}
+    for event in selected:
+        key = ("company", event["companies"][0]) if event["companies"] else ("industry", event["level"] or "市场")
+        queues.setdefault(key, []).append(event)
+    synthesis_events = []
+    limit = max(1, int(config.get("synthesis_event_limit", 100)))
+    while queues and len(synthesis_events) < limit:
+        for key in list(queues):
+            synthesis_events.append(queues[key].pop(0))
+            if not queues[key]:
+                del queues[key]
+            if len(synthesis_events) >= limit:
+                break
     summary = _validate_synthesis({}, [], 5)
     synthesis_error = "" if client.api_key else "本期未配置 AI 接口，材料保留待核，不生成市场判断。"
-    if client.api_key and selected:
+    if client.api_key and synthesis_events:
         system, template = load_prompt_template(config.get("synthesis_prompt", "finance_bp_market.txt"))
         payload = [{k: e[k] for k in ("event_id", "subject", "companies", "level", "event_type", "facts", "impact", "watch_next", "certainty")}
-                   for e in selected]
-        for row, event in zip(payload, selected):
+                   for e in synthesis_events]
+        for row, event in zip(payload, synthesis_events):
             row["evidence_scope"] = event["evidence_scope"]
         try:
             raw = client.chat_json([{"role": "system", "content": system}, {"role": "user", "content":
                 template.replace("{window}", json.dumps(window, ensure_ascii=False)).replace("{payload}", json.dumps(payload, ensure_ascii=False))}],
                 temperature=0.2, max_tokens=6000)
-            summary = _validate_synthesis(raw, selected, int(config.get("must_read_limit", 5)))
+            summary = _validate_synthesis(raw, synthesis_events, int(config.get("must_read_limit", 5)))
         except Exception as exc:
             synthesis_error = f"市场综述暂不可用（{type(exc).__name__}），可查阅事件与原文。"
     names = [c["name"] for c in registry.get("companies", [])]
@@ -370,6 +388,7 @@ def build_finance_digest(stats, rss_stats, ai_config, config, registry, feeds, n
     digest = {"version": 1, "window": window, "events": events, "selected_event_ids": [e["event_id"] for e in selected],
               "companies": [] if evening else company_states, "summary": summary, "synthesis_error": synthesis_error,
               "counts": {**counts, "events": len(substantive), "pending": sum(e["materiality"] == "pending" for e in events),
+                         "synthesis_events": len(synthesis_events),
                          "noise": sum(e["materiality"] == "noise" for e in events)},
               "health": health or {}, "ai_available": bool(client.api_key)}
     # Editions never suppress one another. Morning always rebuilds its own rolling 24h window.

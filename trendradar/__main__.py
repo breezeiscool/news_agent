@@ -331,8 +331,24 @@ class NewsAnalyzer:
             scheduler = self.ctx.create_scheduler()
             date_str = self.ctx.format_date()
             if scheduler.already_executed(schedule.period_key, "analyze", date_str):
-                print(f"[AI] 调度器: 时间段 {schedule.period_name or schedule.period_key} 今天已分析过，跳过")
-                return None
+                if self.ctx.config.get("FINANCE_BP", {}).get("enabled"):
+                    import json
+                    edition = "evening" if schedule.period_key == "evening_industry" else "morning"
+                    path = Path("output") / "briefings" / date_str / f"{edition}.json"
+                    try:
+                        digest = json.loads(path.read_text(encoding="utf-8"))
+                        if digest["window"]["edition"] != edition:
+                            raise ValueError("cached edition mismatch")
+                        summary = digest["summary"]
+                        print("[财务BP] 复用本时段分析，邮件失败重试不重复调用模型")
+                        return AIAnalysisResult(success=True, finance_digest=digest, ai_mode=mode,
+                            core_trends=(summary.get("industry_conclusion") or {}).get("text", ""),
+                            sentiment_controversy=(summary.get("company_conclusion") or {}).get("text", ""))
+                    except (OSError, ValueError, KeyError, TypeError):
+                        print("[财务BP] 本时段分析缓存不可用，重新生成")
+                else:
+                    print(f"[AI] 调度器: 时间段 {schedule.period_name or schedule.period_key} 今天已分析过，跳过")
+                    return None
             else:
                 print(f"[AI] 调度器: 时间段 {schedule.period_name or schedule.period_key} 今天首次分析")
 
@@ -1595,6 +1611,10 @@ class NewsAnalyzer:
         # 如果调度器说不采集，则直接跳过
         if not schedule.collect:
             print("[调度] 当前时间段不执行数据采集，跳过分析流水线")
+            return None
+        if (self.ctx.config.get("FINANCE_BP", {}).get("enabled") and schedule.period_key
+                and schedule.once_push and scheduler.already_executed(schedule.period_key, "push", self.ctx.format_date())):
+            print("[财务BP] 本时段已成功推送，本次仅保留采集数据")
             return None
         # 获取当前监控平台ID列表
         current_platform_ids = self.ctx.platform_ids

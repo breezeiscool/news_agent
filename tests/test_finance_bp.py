@@ -89,6 +89,14 @@ class FinanceBPTests(unittest.TestCase):
         self.assertEqual(digest["counts"]["events"], 0)
         self.assertEqual(digest["summary"]["must_read"], [])
 
+    def test_summary_context_budget_never_truncates_company_ledger(self):
+        self.config["synthesis_event_limit"] = 2
+        digest = self.run_digest(rss=[self.company, stat("大模型厂商", "行业动态", [article("OpenAI调整商业产品价格", 90)])])
+        self.assertEqual(digest["counts"]["synthesis_events"], 2)
+        self.assertEqual(sum(bool(e["companies"]) for e in digest["events"]), 7)
+        self.assertTrue(digest["summary"]["company_conclusion"])
+        self.assertTrue(digest["summary"]["industry_conclusion"])
+
     def test_strict_window_and_evening_does_not_consume_morning(self):
         stats = [stat("大模型厂商", "行业动态", [article("OpenAI公布产品变化", 1, published_at="2026-12-02T07:59:00+08:00"),
                  article("OpenAI公布第二个产品变化", 2, published_at="2026-12-02T09:00:00+08:00")])]
@@ -181,6 +189,22 @@ class FinanceBPTests(unittest.TestCase):
         from trendradar.crawler.rss.parser import RSSParser
         with self.assertRaises(ValueError):
             RSSParser().parse("<!doctype html><html><body>Unavailable</body></html>")
+
+    def test_failed_delivery_retry_reuses_full_digest_instead_of_losing_analysis(self):
+        from trendradar.__main__ import NewsAnalyzer
+        digest = self.run_digest(rss=[self.company])
+        app = NewsAnalyzer.__new__(NewsAnalyzer)
+        app.ctx = MagicMock()
+        app.ctx.config = {"AI_ANALYSIS": {"ENABLED": True}, "FINANCE_BP": {"enabled": True}}
+        app.ctx.format_date.return_value = "2026-12-02"
+        app.ctx.create_scheduler.return_value.already_executed.return_value = True
+        schedule = SimpleNamespace(analyze=True, once_analyze=True, period_key="morning_24h", period_name="晨报")
+        with patch.object(Path, "read_text", return_value=json.dumps(digest)), \
+             patch("trendradar.ai.finance_bp.build_finance_digest") as rebuild:
+            result = app._run_ai_analysis([], [], "daily", "晨报", {}, schedule=schedule)
+        rebuild.assert_not_called()
+        self.assertTrue(result.success)
+        self.assertEqual(result.finance_digest["events"], digest["events"])
 
 
 if __name__ == "__main__":

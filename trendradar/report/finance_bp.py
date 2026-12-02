@@ -93,6 +93,9 @@ def render_finance_html(digest, report_data, now=None):
         pending = "".join(company_entry(eid) for eid in company["pending_ids"] if eid in events)
         if pending:
             content += f'<details class="pending-material"><summary>待核材料 · {len(company["pending_ids"])}</summary>{pending}</details>'
+        brief = summary.get("company_briefs", {}).get(company["name"])
+        if brief and len(company["event_ids"]) > 1:
+            content = f'<p class="level-summary">{_e(brief["text"])} {_refs(brief["event_ids"])}</p>' + content
         companies += (f'<section class="company-group" id="company-{n}"><div class="company-heading"><h3>{_e(company["name"])}</h3>'
                       f'<span>{_e(company["status"])}</span></div>{content}</section>')
     states = "".join(f'<tr id="company-state-{n}"><td>{_e(c["name"])}</td><td>{_e(c["status"])}</td><td>{_e(c["coverage"])}</td></tr>' for n, c in enumerate(digest["companies"]))
@@ -125,7 +128,9 @@ def render_finance_html(digest, report_data, now=None):
             by_subject[event["subject"]].append(event)
         body = ""
         for subject, group in by_subject.items():
-            body += f'<section class="industry-company"><h4>{_e(subject)}</h4>' + "".join(industry_entry(e) for e in group) + "</section>"
+            brief = summary.get("company_briefs", {}).get(subject)
+            overview = f'<p class="level-summary">{_e(brief["text"])} {_refs(brief["event_ids"])}</p>' if brief and len(group) > 1 else ""
+            body += f'<section class="industry-company"><h4>{_e(subject)}</h4>{overview}' + "".join(industry_entry(e) for e in group) + "</section>"
         for tier, label in (("vertical", "垂直领域公司"), ("emerging", "新兴与其他公司")):
             group = [e for e in rows if e["company_tier"] == tier]
             if group:
@@ -162,7 +167,7 @@ body.phone-reading .shell{{max-width:780px}}body.phone-reading .opening,body.pho
 <p class="time-explainer">阅读说明：原文证据旁的 [数字] 是引用序号，不是热度或排名。{_e(window['time_note'])}</p>
 <nav class="date-nav" aria-label="报告日期"><a class="latest">最新日报 ↗</a>{history}</nav>{notice}
 <section class="panel opening"><div class="conclusions">{conclusions}</div>{must_read}</section>{market}{company_section}{industry_section}{archive}
-<footer><details><summary>数据范围与采集状态</summary><p>公司候选 {counts['company_candidates']} 条 · 行业候选 {counts['industry_candidates']} 条 · 实质事件 {counts['events']} 个 · 待核 {counts['pending']} 条 · 窗口外排除 {counts['out_of_window']} 条。行业候选超出分析预算 {counts['industry_deferred']} 条。</p><p>RSS 渠道 {health.get('rss_sources',0)} 个，本轮失败 {health.get('rss_failed',0)} 个。发现渠道可用不等于全量覆盖；报道数量不代表独立验证。市场判断仅依据本期材料。</p>{noise_html}</details><p>由 Coco Wang 制作</p></footer></main>
+<footer><details><summary>数据范围与采集状态</summary><p>公司候选 {counts['company_candidates']} 条 · 行业候选 {counts['industry_candidates']} 条 · 实质事件 {counts['events']} 个 · 综述参考 {counts.get('synthesis_events',counts['events'])} 个事件 · 待核 {counts['pending']} 条 · 窗口外排除 {counts['out_of_window']} 条。行业候选超出分析预算 {counts['industry_deferred']} 条。</p><p>RSS 渠道 {health.get('rss_sources',0)} 个，本轮失败 {health.get('rss_failed',0)} 个。发现渠道可用不等于全量覆盖；报道数量不代表独立验证。市场判断仅依据本期材料。</p>{noise_html}</details><p>由 Coco Wang 制作</p></footer></main>
 <script>
 const toggle=document.querySelector('.reading-toggle');toggle.addEventListener('click',()=>{{const on=document.body.classList.toggle('phone-reading');toggle.setAttribute('aria-pressed',String(on));toggle.textContent=on?'切换电脑阅读':'切换手机阅读';}});
 const marker='/output/html/';const href=location.href.split('#')[0];let base;
