@@ -337,13 +337,14 @@ class NewsAnalyzer:
                     path = Path("output") / "briefings" / date_str / f"{edition}.json"
                     try:
                         digest = json.loads(path.read_text(encoding="utf-8"))
-                        if digest["window"]["edition"] != edition:
-                            raise ValueError("cached edition mismatch")
+                        from trendradar.ai.finance_bp import EDITORIAL_POLICY
+                        if digest["window"]["edition"] != edition or digest.get("editorial_policy") != EDITORIAL_POLICY:
+                            raise ValueError("cached edition or editorial policy mismatch")
                         summary = digest["summary"]
                         print("[财务BP] 复用本时段分析，邮件失败重试不重复调用模型")
                         return AIAnalysisResult(success=True, finance_digest=digest, ai_mode=mode,
-                            core_trends=(summary.get("industry_conclusion") or {}).get("text", ""),
-                            sentiment_controversy=(summary.get("company_conclusion") or {}).get("text", ""))
+                            core_trends=(summary.get("industry_summary") or {}).get("text", ""),
+                            sentiment_controversy=(summary.get("company_summary") or {}).get("text", ""))
                     except (OSError, ValueError, KeyError, TypeError):
                         print("[财务BP] 本时段分析缓存不可用，重新生成")
                 else:
@@ -372,8 +373,8 @@ class NewsAnalyzer:
                 summary = digest["summary"]
                 result = AIAnalysisResult(
                     success=True, finance_digest=digest, ai_mode=mode,
-                    core_trends=(summary.get("industry_conclusion") or {}).get("text", ""),
-                    sentiment_controversy=(summary.get("company_conclusion") or {}).get("text", ""),
+                    core_trends=(summary.get("industry_summary") or {}).get("text", ""),
+                    sentiment_controversy=(summary.get("company_summary") or {}).get("text", ""),
                 )
                 print(f"[财务BP] {digest['counts']['events']} 个实质事件；{digest['counts']['pending']} 条待核；公司事件不按分数删除")
                 if schedule.once_analyze and schedule.period_key and digest["counts"]["pending"] == 0 and not digest["synthesis_error"]:
@@ -846,6 +847,8 @@ class NewsAnalyzer:
 
         # HTML生成（如果启用）— 使用翻译后的数据
         html_file = None
+        if bp_enabled and ai_result is not None and not getattr(ai_result, "finance_digest", None):
+            raise RuntimeError("事实整理失败：本次不更新报告、不发送邮件，保留上一次报告，避免回退到旧版分析。")
         # Silent collections update databases only; they must not overwrite the last edited briefing.
         if self.ctx.config["STORAGE"]["FORMATS"]["HTML"] and (not bp_enabled or ai_result is not None):
             display_regions = self.ctx.config.get("DISPLAY", {}).get("REGIONS", {})
@@ -1771,7 +1774,7 @@ class NewsAnalyzer:
         bp_digest = getattr(ai_result, "finance_digest", None)
         if strict_preview and (not ai_result or not ai_result.success or
                                (bp_digest and (not bp_digest["ai_available"] or bp_digest.get("synthesis_error")))):
-            print("[预览] AI 研判未生成，停止邮件发送并将本次运行标记为失败")
+            print("[预览] AI 事实摘要未生成，停止邮件发送并将本次运行标记为失败")
             raise SystemExit(1)
 
         # 发送通知

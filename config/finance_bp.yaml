@@ -1,4 +1,4 @@
-# 财务 BP 日报：来源、推理标准与阅读预算独立管理。
+# 财务信息视角日报：来源、事实提取标准与阅读预算独立管理；不生成判断意见。
 enabled: true
 batch_size: 12
 industry_candidate_limit: 120

@@ -16,6 +16,56 @@ from trendradar.ai.curation import _canonical_url, _norm_title, _score_once, _cl
 from trendradar.ai.prompt_loader import load_prompt_template
 
 LEVELS = ("AI 芯片及硬件", "云基础设施", "大模型厂商", "AI 应用")
+FACT_CATEGORIES = ("需求与预算", "订单与合作", "产能与交付", "价格与成本", "财报与回款", "人事与监管", "产品与技术", "市场交易")
+EDITORIAL_POLICY = "facts-only-v1"
+
+
+def _validate_fact_items(raw, members):
+    """Require a verbatim evidence span from the cited article, not just an AI citation.
+
+    This is a provenance check, not a claim that a publisher or a translation is
+    independently verified. Fields without literal support are left blank.
+    """
+    articles = {m["id"]: m for m in members}
+    result = []
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict) or type(item.get("article_id")) is not int:
+            continue
+        article = articles.get(item["article_id"])
+        quote, statement = item.get("quote"), item.get("statement")
+        if (not article or item.get("category") not in FACT_CATEGORIES or
+                not isinstance(quote, str) or not quote.strip() or
+                not isinstance(statement, str) or not statement.strip()):
+            continue
+        # Compare each evidence field separately: no synthetic cross-field quotes.
+        compact = lambda s: re.sub(r"\s+", "", s)
+        field = next((k for k in ("article_text", "summary", "title")
+                      if compact(quote) in compact(str(article.get(k) or ""))), None)
+        if not field:
+            continue
+        def supported(value):
+            if not isinstance(value, str) or not value.strip():
+                return ""
+            value = value.strip()
+            needle = compact(value)
+            # Do not accept 1 as evidence for 10, or USD as evidence for USDT.
+            left = r"(?<![\d.,])" if needle[0].isdigit() else r"(?<![a-zA-Z])" if needle[0].isascii() and needle[0].isalpha() else ""
+            right = r"(?![\d.,])" if needle[-1].isdigit() else r"(?![a-zA-Z])" if needle[-1].isascii() and needle[-1].isalpha() else ""
+            # Preserve whitespace for word boundaries in phrases such as Q4
+            # and 'plans'; the quote itself has already passed span validation.
+            haystack = " ".join(quote.split())
+            pattern = re.escape(" ".join(value.split()))
+            return value if re.search(left + pattern + right, haystack) else ""
+        details = {k: supported(item.get(k)) for k in ("period", "stage", "amount", "unit", "measurement")}
+        result.append({"category": item["category"], "statement": statement.strip(),
+                       "quote": quote.strip(), "article_id": item["article_id"], **details,
+                       "reported_at": article.get("time", ""),
+                       "time_basis": (article.get("sources") or [{}])[0].get("time_basis", "记录时间"),
+                       "evidence_field": field,
+                       "sources": (article.get("summary_sources", article.get("sources", [])) if field == "summary"
+                                   else article.get("sources", [])[:1] if field == "article_text"
+                                   else article.get("sources", []))})
+    return result[:4]
 
 
 def _company(category):
@@ -107,6 +157,7 @@ def collect_articles(stats, rss_stats, registry, window, industry_limit=120):
                     kept["sources"] += [s for s in sources if s["url"] not in {x["url"] for x in kept["sources"]}]
                     if len(str(article.get("summary") or "")) > len(kept["summary"]):
                         kept["summary"] = str(article.get("summary") or "")[:1500]
+                        kept["summary_sources"] = sources
                         if _norm_title(kept["summary"]) not in ("", title_key):
                             kept["name_only"] = False
                     continue
@@ -115,6 +166,7 @@ def collect_articles(stats, rss_stats, registry, window, industry_limit=120):
                           "companies": companies, "company_watch": bool(companies),
                           "group": group.get("word", ""), "levels": [level] if level else [],
                           "url": sources[0]["url"] if sources else "", "sources": sources,
+                          "summary_sources": sources,
                           "name_only": title_key in bare_names and _norm_title(str(article.get("summary") or "")) in ("", title_key),
                           "time_verified": bool(stamp), "time": stamp.isoformat() if stamp else ""}
                 records.append(record)
@@ -147,8 +199,7 @@ def _pending(item):
             "level": next((x for x in item["levels"] if x in LEVELS), ""),
             "company_tier": "emerging", "country": "other", "event_type": "待核实",
             "materiality": "pending", "market_only": False,
-            "facts": "本条尚未完成事实整理，请查阅原文；不据此生成市场判断。",
-            "impact": "", "watch_next": "补充正文、发布时间与事件主体。"}
+            "facts": "本条尚未完成事实整理，请查阅原文；不进入事实综述。", "fact_items": []}
 
 
 def _score_pair(client, items, cache):
@@ -178,7 +229,7 @@ def _extract(client, items, config, cache_dir):
                 "company_names": i["companies"], "levels": i["levels"], "time": i["time"],
                 "sources": i["sources"], "article_text": i.get("article_text", ""),
                 "evidence_scope": "正文节选" if i.get("article_text") else ("RSS摘要" if i["summary"] else "仅标题")} for i in items]
-    fingerprint = sha256(("bp-v2" + str(getattr(client, "model", "")) + system + template +
+    fingerprint = sha256((EDITORIAL_POLICY + str(getattr(client, "model", "")) + system + template +
                           json.dumps(payload, ensure_ascii=False, sort_keys=True)).encode()).hexdigest()
     path = cache_dir / f"{fingerprint}.json"
     try:
@@ -199,8 +250,6 @@ def _extract(client, items, config, cache_dir):
             if (not isinstance(ids, list) or not ids or any(type(n) is not int or n not in allowed or n in seen for n in ids)
                     or len(set(ids)) != len(ids)):
                 continue
-            if not isinstance(raw.get("facts"), str) or not raw["facts"].strip():
-                continue
             members = [allowed[n] for n in ids]
             companies = set(c for member in members for c in member["companies"])
             # Relevance cannot remove a company silently. Explicit noise is visible in diagnostics.
@@ -213,7 +262,17 @@ def _extract(client, items, config, cache_dir):
                      "company_tier": raw.get("company_tier") if raw.get("company_tier") in ("mainstream", "vertical", "emerging") else "emerging",
                      "country": raw.get("country") if raw.get("country") in ("us", "cn", "other") else "other",
                      "market_only": raw.get("market_only") is True,
-                     **{key: str(raw.get(key) or "") for key in ("facts", "impact", "watch_next", "event_type")}}
+                     "event_type": str(raw.get("event_type") or ""),
+                     "fact_items": _validate_fact_items(raw.get("fact_items"), members)}
+            # The event paragraph is composed only from provenance-checked items;
+            # the separate free-form model paragraph is not a second fact source.
+            event["facts"] = (" ".join(f["statement"] for f in event["fact_items"]) if event["fact_items"]
+                              else "未取得可回溯的原文事实片段，材料待核。")
+            if event["materiality"] == "noise":
+                event["facts"] = "本条被归入非实质或范围外材料，保留标题供核对，不进入事实综述。"
+            if event["materiality"] == "substantive" and not event["fact_items"]:
+                event["materiality"] = "pending"
+                event["facts"] = "未取得可回溯的原文事实片段，材料待核。"
             if companies and not event["companies"] and event["materiality"] != "noise":
                 event["companies"] = sorted(companies)
                 event["materiality"] = "pending"
@@ -246,21 +305,17 @@ def _validate_synthesis(raw, events, cap):
             return None
         if scope and any(not scope(allowed[i]) for i in ids):
             return None
-        return {**item, "event_ids": list(dict.fromkeys(ids))}
+        # Whitelist factual summary fields. Legacy opinion fields cannot survive
+        # even when a model or an old cached payload still returns them.
+        return {"text": item.get("text"), "event_ids": list(dict.fromkeys(ids))}
 
-    output = {"company_conclusion": None, "industry_conclusion": None, "market_space": [],
+    output = {"company_summary": None, "industry_summary": None,
               "level_summaries": {}, "must_read": [], "company_briefs": {}}
-    for key, scope in (("company_conclusion", lambda e: bool(e["companies"])),
-                       ("industry_conclusion", lambda e: bool(e["level"]) or e["market_only"])):
+    for key, scope in (("company_summary", lambda e: bool(e["companies"])),
+                       ("industry_summary", lambda e: bool(e["level"]) or e["market_only"])):
         value = grounded(raw.get(key), scope)
-        if value and isinstance(value.get("text"), str):
+        if value and isinstance(value.get("text"), str) and value["text"].strip():
             output[key] = value
-    for item in raw.get("market_space", []) if isinstance(raw.get("market_space"), list) else []:
-        value = grounded(item)
-        if value and all(isinstance(value.get(k), str) and value[k].strip()
-                         for k in ("observation", "mechanism", "boundary", "next_check")):
-            output["market_space"].append(value)
-    output["market_space"] = output["market_space"][:3]
     for item in raw.get("company_briefs", []) if isinstance(raw.get("company_briefs"), list) else []:
         name = item.get("company") if isinstance(item, dict) else None
         value = grounded(item, lambda e: name in e["companies"] or name == e["subject"])
@@ -306,10 +361,10 @@ def build_finance_digest(stats, rss_stats, ai_config, config, registry, feeds, n
             extracted.extend(_pending(i) for i in batch)
     by_id = {i["id"]: i for i in items}
     # Cross-batch grouping uses the existing conservative independent merge review.
-    representations = [{"id": n, "title": e["facts"], "summary": e["impact"],
+    representations = [{"id": n, "title": e["facts"], "summary": " ".join(f["statement"] for f in e["fact_items"]),
                          "url": f"https://event.local/{n}"} for n, e in enumerate(extracted, 1)
                        if e["materiality"] == "substantive"]
-    clusters = _cluster_with_ai(client, representations) if client.api_key else [[i["id"]] for i in representations]
+    clusters = _cluster_with_ai(client, representations, exact_fallback=True) if client.api_key else [[i["id"]] for i in representations]
     merged_indices, merged = set(), []
     for cluster in clusters:
         group = [extracted[n - 1] for n in cluster]
@@ -355,10 +410,10 @@ def build_finance_digest(stats, rss_stats, ai_config, config, registry, feeds, n
             if len(synthesis_events) >= limit:
                 break
     summary = _validate_synthesis({}, [], 5)
-    synthesis_error = "" if client.api_key else "本期未配置 AI 接口，材料保留待核，不生成市场判断。"
+    synthesis_error = "" if client.api_key else "本期未配置 AI 接口，材料保留待核，不生成事实综述。"
     if client.api_key and synthesis_events:
         system, template = load_prompt_template(config.get("synthesis_prompt", "finance_bp_market.txt"))
-        payload = [{k: e[k] for k in ("event_id", "subject", "companies", "level", "event_type", "facts", "impact", "watch_next", "certainty")}
+        payload = [{k: e[k] for k in ("event_id", "subject", "companies", "level", "event_type", "facts", "fact_items", "certainty")}
                    for e in synthesis_events]
         for row, event in zip(payload, synthesis_events):
             row["evidence_scope"] = event["evidence_scope"]
@@ -367,8 +422,12 @@ def build_finance_digest(stats, rss_stats, ai_config, config, registry, feeds, n
                 template.replace("{window}", json.dumps(window, ensure_ascii=False)).replace("{payload}", json.dumps(payload, ensure_ascii=False))}],
                 temperature=0.2, max_tokens=6000)
             summary = _validate_synthesis(raw, synthesis_events, int(config.get("must_read_limit", 5)))
+            for key, present in (("company_summary", any(e["companies"] for e in synthesis_events)),
+                                 ("industry_summary", any(e["level"] or e["market_only"] for e in synthesis_events))):
+                if present and not summary[key]:
+                    raise ValueError("missing grounded factual summary")
         except Exception as exc:
-            synthesis_error = f"市场综述暂不可用（{type(exc).__name__}），可查阅事件与原文。"
+            synthesis_error = f"事实综述暂不可用（{type(exc).__name__}），可查阅事件与原文。"
     names = [c["name"] for c in registry.get("companies", [])]
     names += [c for e in events for c in e["candidate_companies"] if c not in names]
     failed = set((health or {}).get("failed_feed_ids", []))
@@ -385,7 +444,8 @@ def build_finance_digest(stats, rss_stats, ai_config, config, registry, feeds, n
         company_states.append({"name": name, "status": state, "event_ids": [e["event_id"] for e in matches],
                                "pending_ids": [e["event_id"] for e in pending],
                                "coverage": f"{len(active_feeds)}/{len(covered_feeds)} 个发现渠道可用；一手公告/监管/招标尚未保证完整覆盖"})
-    digest = {"version": 1, "window": window, "events": events, "selected_event_ids": [e["event_id"] for e in selected],
+    digest = {"version": 2, "editorial_policy": EDITORIAL_POLICY,
+              "window": window, "events": events, "selected_event_ids": [e["event_id"] for e in selected],
               "companies": [] if evening else company_states, "summary": summary, "synthesis_error": synthesis_error,
               "counts": {**counts, "events": len(substantive), "pending": sum(e["materiality"] == "pending" for e in events),
                          "synthesis_events": len(synthesis_events),

@@ -4,7 +4,7 @@ from datetime import datetime
 from urllib.parse import urlsplit
 
 from trendradar.report.helpers import html_escape
-from trendradar.ai.finance_bp import LEVELS
+from trendradar.ai.finance_bp import LEVELS, FACT_CATEGORIES
 
 
 def _e(value):
@@ -23,6 +23,45 @@ def _refs(ids, label="依据"):
         f'<a href="#{_e(eid)}">[{n}]</a>' for n, eid in enumerate(ids, 1)) + "</span>"
 
 
+def _fact_details(event):
+    rows = ""
+    for item in event.get("fact_items", []):
+        scope = " · ".join(filter(None, (item.get("category"), item.get("period"), item.get("stage"),
+                          item.get("measurement"), ((item.get("time_basis") or "记录时间") + " " +
+                          item["reported_at"][:16].replace("T", " ")) if item.get("reported_at") else "")))
+        sources = " · ".join(f'<a href="{_url(s.get("url"))}" target="_blank" rel="noopener noreferrer">{_e(s.get("name"))}</a>'
+                             for s in item.get("sources", []) if _url(s.get("url")))
+        rows += (f'<div class="fact-evidence"><div class="meta">{_e(scope)}</div>'
+                 f'<blockquote>{_e(item["quote"])}</blockquote><div class="meta">原文片段 · {sources}</div></div>')
+    return f'<details class="evidence-details"><summary>核对原文片段与数据口径</summary>{rows}</details>' if rows else ""
+
+
+def _fact_board(events):
+    """Organize extracted evidence, never generate causal connections or forecasts."""
+    all_rows = [(event, item) for event in events for item in event.get("fact_items", [])]
+    rows = ""
+    for category in FACT_CATEGORIES:
+        group = [(e, f) for e, f in all_rows if f["category"] == category]
+        if not group:
+            continue
+        cells = ""
+        for event, item in group:
+            scope = " / ".join(filter(None, (item.get("period"), item.get("stage")))) or "本条片段未提供"
+            # Never reconstruct a price/amount from disconnected number and
+            # currency tokens: that loses billion/million and rate denominators.
+            amount = item.get("measurement") or "本条片段未提供完整数值口径"
+            cells += (f'<tr><td>{_e(event["subject"])}</td><td>{_e(item["statement"])}</td>'
+                      f'<td>{_e(scope)}</td><td>{_e(amount)}</td>'
+                      f'<td><a href="#{_e(event["event_id"])}" title="{_e(item["quote"])}">原文依据 ↗</a></td></tr>')
+        rows += (f'<details class="fact-category"><summary>{category} · {len(group)} 条</summary>'
+                 '<div class="table-scroll"><table><thead><tr><th>主体</th><th>已披露事实</th>'
+                 f'<th>期间 / 阶段</th><th>原始数值 / 单位</th><th>出处</th></tr></thead><tbody>{cells}</tbody></table></div></details>')
+    return ('<details class="panel fact-board"><summary class="section-title"><h2>事实对照</h2>'
+            f'<span>{len(all_rows)} 条原文片段 · 按客观信息类型展开</span></summary>'
+            '<p class="time-explainer">把相关材料放在一起，不表示它们具有因果关系。不同主体、期间、币种、单位及事件阶段不直接比较；未提供不等于零。金额不自动等同订单或收入。原文片段可核对，报道本身不代表独立核实。</p>'
+            + rows + '</details>') if rows else ""
+
+
 def _event(event):
     eid = _e(event["event_id"])
     sources = event.get("sources", [])
@@ -35,10 +74,8 @@ def _event(event):
                         f'<span class="citation-title">{_e(s["title"])}</span></a>'
                         for n, s in enumerate(sources, 1) if _url(s.get("url")))
     body = f'<p class="facts">{_e(event["facts"])}</p>'
-    if not pending and event.get("impact"):
-        body += f'<p class="interpretation"><span>BP 解读</span>{_e(event["impact"])}</p>'
-    if event.get("watch_next"):
-        body += f'<p class="next"><span>验证点</span>{_e(event["watch_next"])}</p>'
+    if not pending:
+        body += _fact_details(event)
     return (f'<article class="event {"pending" if pending else ""}" id="{eid}">'
             f'<div class="meta">{_e(meta)}</div><h3>{heading}</h3>{body}'
             f'<div class="citations">原文证据 {citations}</div></article>')
@@ -53,11 +90,11 @@ def render_finance_html(digest, report_data, now=None):
     company_event_ids = {eid for c in digest["companies"] for eid in c["event_ids"]}
     window = digest["window"]
     conclusions = ""
-    for key, label, anchor in (("company_conclusion", "重点公司", "companies"), ("industry_conclusion", "AI 行业", "industry")):
-        if key == "company_conclusion" and window["edition"] == "evening":
+    for key, label, anchor in (("company_summary", "重点公司 · 事实摘要", "companies"), ("industry_summary", "AI 行业 · 事实摘要", "industry")):
+        if key == "company_summary" and window["edition"] == "evening":
             continue
         value = summary.get(key)
-        text = value["text"] if value else "本期尚无足够的已核实材料形成结论，可查阅下方事件与覆盖状态。"
+        text = value["text"] if value else "本期尚无足够的带原文依据材料生成摘要，可查阅下方事件与覆盖状态。"
         conclusions += f'<div class="conclusion"><a class="eyebrow" href="#{anchor}">{label}</a><p>{_e(text)}</p>'
         if value:
             conclusions += _refs(value["event_ids"])
@@ -67,14 +104,8 @@ def render_finance_html(digest, report_data, now=None):
         if eid in events:
             event = events[eid]
             must_read += f'<li><span class="rank">{n:02d}</span><a href="#{_e(eid)}">{_e(event["title"])}</a></li>'
-    must_read = f'<aside class="must-read"><div class="eyebrow">今日必读</div><ol>{must_read}</ol></aside>' if must_read else ""
-    market = ""
-    for item in summary.get("market_space", []):
-        market += (f'<article class="market-judgment"><h3>{_e(item["observation"])}</h3>'
-                   f'<p><span>传导机制</span>{_e(item["mechanism"])}</p>'
-                   f'<p><span>判断边界</span>{_e(item["boundary"])}</p>'
-                   f'<p><span>下次验证</span>{_e(item["next_check"])}</p>{_refs(item["event_ids"])}</article>')
-    market = f'<section class="panel market-space"><div class="section-title"><h2>市场空间，如何判断</h2><span>事实 → 变量 → 证伪</span></div>{market}</section>' if market else ""
+    must_read = f'<aside class="must-read"><div class="eyebrow">重点事件索引</div><ol>{must_read}</ol></aside>' if must_read else ""
+    market = _fact_board([e for e in events.values() if e["event_id"] in selected and e["materiality"] == "substantive"])
     nav, companies = "", ""
     rendered = set()
     def company_entry(eid):
@@ -120,7 +151,7 @@ def render_finance_html(digest, report_data, now=None):
             continue
         level_summary = summary.get("level_summaries", {}).get(level)
         introduction = (f'<p class="level-summary">{_e(level_summary["text"])} {_refs(level_summary["event_ids"])}</p>' if level_summary
-                        else '<p class="level-summary muted">本层级暂无可靠的综合判断；以下逐项查看事件证据。</p>')
+                        else '<p class="level-summary muted">本层级暂无事实汇总；以下逐项查看事件证据。</p>')
         mainstream = [e for e in rows if e["company_tier"] == "mainstream"]
         mainstream.sort(key=lambda e: ({"us": 0, "cn": 1}.get(e["country"], 2), -(e["score"] or 0)))
         by_subject = defaultdict(list)
@@ -148,7 +179,7 @@ def render_finance_html(digest, report_data, now=None):
     noise_html = '<details><summary>已排除的非实质材料与原因</summary>' + ''.join(f'<p>{_e(e["title"])}：{_e(e["facts"])}</p>' for e in noise) + '</details>' if noise else ''
     counts = digest["counts"]
     health = digest.get("health", {})
-    notice = '<p class="notice">演示数据 · 仅用于验证页面与分析结构，不是当天真实新闻。</p>' if digest.get("demo") else ""
+    notice = '<p class="notice">排版演示 · 公司事件、金额与原文片段均为虚构，不是真实新闻。</p>' if digest.get("demo") else ""
     if digest.get("synthesis_error"):
         notice += f'<p class="notice">{_e(digest["synthesis_error"])}</p>'
     history = "".join(f'<a data-date="{_e(h["date"])}" data-file="{_e(h["file"])}">{_e(h["date"])}</a>' for h in report_data.get("history_nav", [])[:14])
@@ -158,7 +189,7 @@ def render_finance_html(digest, report_data, now=None):
 *{{box-sizing:border-box}}html{{scroll-behavior:smooth;scroll-padding-top:20px}}body{{margin:0;background:#f5f7f9;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:15px;line-height:var(--body-line)}}
 a{{color:var(--blue);text-decoration:none}}a:hover{{text-decoration:underline}}a:focus-visible,summary:focus-visible,button:focus-visible{{outline:2px solid #437ba4;outline-offset:4px}}button{{font:inherit;cursor:pointer}}.shell{{max-width:1220px;margin:auto;padding:32px 36px 40px}}.masthead{{border-top:4px solid #163e5c;border-bottom:1px solid var(--line);padding:20px 0;display:flex;justify-content:space-between;align-items:center;gap:20px}}h1,h2,h3,h4,p{{margin:0}}h1{{font-size:30px;font-weight:650;letter-spacing:-.7px;line-height:1.3}}.eyebrow{{font-size:12px;font-weight:650;letter-spacing:1px;color:var(--blue)}}.edition{{margin-top:8px;color:var(--muted);font-size:12px}}.reading-toggle{{background:white;border:1px solid #bfd0df;padding:7px 12px;color:var(--blue);font-size:12px}}.time-explainer{{font-size:12px;color:var(--muted);padding:12px 0;border-bottom:1px solid var(--line)}}.date-nav{{display:flex;gap:16px;overflow:auto;padding:12px 0;font-size:12px;white-space:nowrap}}.date-nav a{{cursor:pointer}}.date-nav .latest{{font-weight:650}}
 .panel{{background:var(--paper);border:1px solid var(--line);border-top:3px solid #7898b0;margin:24px 0;padding:24px 28px}}.section-title{{display:flex;align-items:baseline;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);padding-bottom:14px;margin-bottom:16px}}.section-title h2{{font-size:20px;line-height:1.4}}.section-title>span{{font-size:12px;color:var(--muted)}}.opening{{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:30px}}.opening:has(.conclusions:only-child){{grid-template-columns:1fr}}.conclusion+.conclusion{{border-top:1px solid var(--line);padding-top:16px;margin-top:16px}}.conclusion p{{margin-top:6px}}.refs{{font-size:12px;color:var(--muted);display:inline-block;margin-top:6px}}.refs a{{padding:3px}}.must-read{{border-left:1px solid var(--line);padding-left:24px}}.must-read ol{{padding:0;margin:8px 0;list-style:none}}.must-read li{{display:flex;gap:10px;border-bottom:1px solid var(--line);padding:10px 0;font-size:13px;line-height:1.6}}.rank{{color:#8a9bab;font-variant-numeric:tabular-nums}}
-.market-space{{border-top-color:#426f8d;background:linear-gradient(110deg,#f7fafc,#fff 70%)}}.market-judgment+.market-judgment{{border-top:1px solid var(--line);margin-top:18px;padding-top:18px}}.market-judgment h3{{font-size:16px;margin-bottom:8px;line-height:1.55}}.market-judgment p{{font-size:14px;margin:4px 0}}.market-judgment p>span,.interpretation>span,.next>span{{font-size:12px;color:var(--muted);margin-right:10px}}
+.fact-board{{border-top-color:#426f8d;background:linear-gradient(110deg,#f7fafc,#fff 70%)}}.fact-board>summary{{display:list-item}}.fact-board>summary h2{{display:inline;margin-right:18px}}.fact-board:not([open])>summary{{margin:0;padding:0;border:0}}.fact-category{{padding:12px 0;border-top:1px solid var(--line)}}.fact-category table{{table-layout:fixed;min-width:650px}}.fact-category th:nth-child(2){{width:40%}}.evidence-details{{margin-top:8px;color:var(--muted);font-size:12px}}.fact-evidence{{padding:10px 12px;margin-top:8px;background:var(--soft);border-left:2px solid #8da9bc}}blockquote{{margin:6px 0;font-size:13px;line-height:var(--body-line);overflow-wrap:anywhere;color:var(--ink)}}
 .company-layout{{display:grid;grid-template-columns:190px minmax(0,1fr);gap:28px}}.company-directory{{align-self:start;position:sticky;top:16px;border-right:1px solid var(--line);padding-right:18px}}.company-link{{display:flex;justify-content:space-between;padding:4px 0;font-size:13px;line-height:1.6}}.company-link.active{{font-weight:600}}.company-link.muted{{color:#8795a1}}.company-link small{{font-variant-numeric:tabular-nums}}.directory-note{{color:var(--muted);font-size:11px;line-height:1.6;margin-top:14px}}.company-group+.company-group{{margin-top:24px;padding-top:20px;border-top:2px solid #d3e0e9}}.company-heading{{display:flex;align-items:baseline;gap:14px;padding-bottom:8px}}.company-heading h3{{font-size:18px}}.company-heading span{{font-size:12px;color:var(--muted)}}.event{{padding:13px 0;border-bottom:1px solid var(--line);scroll-margin-top:20px}}.event:target{{background:#edf4f9;outline:8px solid #edf4f9}}.meta{{font-size:11px;color:var(--muted);margin-bottom:4px}}.event h3{{font-size:16px;font-weight:600;line-height:1.55;margin-bottom:8px}}.event h3 a{{color:var(--ink)}}.facts{{font-size:14px;line-height:var(--body-line)}}.interpretation,.next{{font-size:13px;line-height:var(--body-line);margin-top:6px}}.next{{color:var(--muted)}}.citations{{display:flex;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--muted);margin-top:8px}}.citations a{{position:relative}}.citation-title{{display:none;position:absolute;left:0;bottom:100%;width:300px;padding:10px;background:#193b53;color:white;font-size:12px;z-index:3;box-shadow:0 2px 10px #0002}}.citations a:hover .citation-title,.citations a:focus .citation-title{{display:block}}
 summary{{cursor:pointer;list-style-position:inside;font-size:13px}}summary::marker{{color:#7090a8}}details.industry>summary{{display:list-item}}details.industry:not([open])>summary{{margin-bottom:0;padding-bottom:0;border-bottom:0}}details.industry>summary h2{{display:inline;font-size:20px;margin-right:20px}}.industry{{border-top-color:#9aafc2}}.industry-level+.industry-level{{border-top:2px solid #d6e2ea;margin-top:28px;padding-top:22px}}.industry-level>h3{{font-size:18px;margin-bottom:12px}}.level-summary{{background:var(--soft);padding:14px 16px;font-size:14px;margin-bottom:14px}}.industry-company h4{{font-size:15px;margin:14px 0 0;color:var(--blue)}}.secondary,.pending-material{{border-top:1px solid var(--line);padding-top:12px;margin-top:12px}}.pending{{background:#f8fafb}}.shared-event{{font-size:14px;padding:12px 0;border-bottom:1px solid var(--line)}}.shared-event span{{display:block;color:var(--muted);font-size:11px;margin-top:4px}}.coverage{{margin-top:20px;padding-top:14px;border-top:1px solid var(--line)}}.table-scroll{{overflow:auto}}table{{width:100%;border-collapse:collapse;font-size:12px;margin-top:12px}}th,td{{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}}.empty,.muted{{color:var(--muted)}}.notice{{padding:12px 16px;background:#eef4f8;font-size:13px;margin:12px 0}}footer{{font-size:12px;color:var(--muted);padding:12px 0}}footer p{{margin:6px 0}}
 body.phone-reading .shell{{max-width:780px}}body.phone-reading .opening,body.phone-reading .company-layout{{grid-template-columns:1fr}}body.phone-reading .company-directory{{position:static;display:flex;flex-wrap:wrap;gap:4px 18px;border-right:0;border-bottom:1px solid var(--line);padding-bottom:14px}}body.phone-reading .company-link{{gap:10px}}body.phone-reading .must-read{{border-left:0;border-top:1px solid var(--line);padding:16px 0 0}}
@@ -167,7 +198,7 @@ body.phone-reading .shell{{max-width:780px}}body.phone-reading .opening,body.pho
 <p class="time-explainer">阅读说明：原文证据旁的 [数字] 是引用序号，不是热度或排名。{_e(window['time_note'])}</p>
 <nav class="date-nav" aria-label="报告日期"><a class="latest">最新日报 ↗</a>{history}</nav>{notice}
 <section class="panel opening"><div class="conclusions">{conclusions}</div>{must_read}</section>{market}{company_section}{industry_section}{archive}
-<footer><details><summary>数据范围与采集状态</summary><p>公司候选 {counts['company_candidates']} 条 · 行业候选 {counts['industry_candidates']} 条 · 实质事件 {counts['events']} 个 · 综述参考 {counts.get('synthesis_events',counts['events'])} 个事件 · 待核 {counts['pending']} 条 · 窗口外排除 {counts['out_of_window']} 条。行业候选超出分析预算 {counts['industry_deferred']} 条。</p><p>RSS 渠道 {health.get('rss_sources',0)} 个，本轮失败 {health.get('rss_failed',0)} 个。发现渠道可用不等于全量覆盖；报道数量不代表独立验证。市场判断仅依据本期材料。</p>{noise_html}</details><p>由 Coco Wang 制作</p></footer></main>
+<footer><details><summary>数据范围与采集状态</summary><p>公司候选 {counts['company_candidates']} 条 · 行业候选 {counts['industry_candidates']} 条 · 实质事件 {counts['events']} 个 · 综述参考 {counts.get('synthesis_events',counts['events'])} 个事件 · 待核 {counts['pending']} 条 · 窗口外排除 {counts['out_of_window']} 条。行业候选超出分析预算 {counts['industry_deferred']} 条。</p><p>RSS 渠道 {health.get('rss_sources',0)} 个，本轮失败 {health.get('rss_failed',0)} 个。发现渠道可用不等于全量覆盖；报道数量不代表独立验证。AI 仅整理与呈现材料，不提供判断意见；原文片段可核对不等于报道已经独立核实。</p>{noise_html}</details><p>由 Coco Wang 制作</p></footer></main>
 <script>
 const toggle=document.querySelector('.reading-toggle');toggle.addEventListener('click',()=>{{const on=document.body.classList.toggle('phone-reading');toggle.setAttribute('aria-pressed',String(on));toggle.textContent=on?'切换电脑阅读':'切换手机阅读';}});
 const marker='/output/html/';const href=location.href.split('#')[0];let base;
@@ -189,11 +220,13 @@ def render_finance_email(digest, report_url):
     summary = digest["summary"]
     rows = '<tr><td bgcolor="#1c4664" style="' + cell + 'color:white;font-size:21px;font-weight:bold;">市场与公司日报</td></tr>'
     rows += f'<tr><td style="{cell}font-size:12px;color:#647786;">{_e(digest["window"]["label"])} · {_e(digest["window"]["end"][:16].replace("T", " "))} 北京时间</td></tr>'
-    for key, label in (("company_conclusion", "重点公司结论"), ("industry_conclusion", "行业动态结论")):
-        if key == "company_conclusion" and digest["window"]["edition"] == "evening":
+    if digest.get("demo"):
+        rows += f'<tr><td style="{cell}background:#eef4f8;">排版演示：公司事件、金额与原文片段均为虚构，不是真实新闻。</td></tr>'
+    for key, label in (("company_summary", "重点公司摘要"), ("industry_summary", "行业动态摘要")):
+        if key == "company_summary" and digest["window"]["edition"] == "evening":
             continue
         value = summary.get(key)
-        text = value["text"] if value else "本期没有足够的已核实材料形成结论，请查阅网页中的事件与覆盖状态。"
+        text = value["text"] if value else "本期没有足够的带原文依据材料生成摘要，请查阅网页中的事件与覆盖状态。"
         rows += f'<tr><td style="{cell}"><strong style="color:#215b86;">{label}</strong><br>{_e(text)}</td></tr>'
     events = {e["event_id"]: e for e in digest["events"]}
     for eid in summary.get("must_read", [])[:5]:
@@ -205,7 +238,7 @@ def render_finance_email(digest, report_url):
         title = f'<a href="{link}" style="color:#215b86;">{_e(event["title"])}</a>' if link else _e(event["title"])
         rows += f'<tr><td style="{cell}border-top:1px solid #e2e8ed;"><strong>{title}</strong><br>{_e(event["facts"][:180])}</td></tr>'
     if _url(report_url):
-        rows += f'<tr><td style="{cell}"><a href="{_url(report_url)}" style="color:#215b86;font-weight:bold;">打开完整电脑网页报告 →</a><br><span style="font-size:12px;color:#647786;">公司状态、市场判断、完整证据和原文链接均在网页。</span></td></tr>'
+        rows += f'<tr><td style="{cell}"><a href="{_url(report_url)}" style="color:#215b86;font-weight:bold;">打开完整电脑网页报告 →</a><br><span style="font-size:12px;color:#647786;">公司状态、事实对照、原文片段和链接均在网页；判断留给读者。</span></td></tr>'
     rows += f'<tr><td style="{cell}font-size:11px;color:#647786;">由 Coco Wang 制作</td></tr>'
     return ('<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>市场与公司日报</title></head>'
             '<body style="margin:0;background:#f2f5f8;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:20px 8px;">'
