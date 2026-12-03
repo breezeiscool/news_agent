@@ -3,3 +3,6 @@ __pycache__/
 *.pyc
 .venv-local/
 .env.local
+
+# Downloaded Actions previews are local reading artifacts, not source changes.
+preview/run-*/
